@@ -1,6 +1,7 @@
 package skillstore
 
 import (
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -438,9 +439,36 @@ func (h *handler) getVersionContent(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, 200, map[string]any{
-		"version": v,
-		"content": string(data),
+		"version":        v,
+		"content":        string(data),
+		"content_base64": base64.StdEncoding.EncodeToString(data),
 	})
+}
+
+// seedFileContent is a seed file's bytes as a runner sends them on drift.
+//
+// A JSON string holds only valid UTF-8: encoding/json writes each byte that is
+// not as U+FFFD, so a binary file sent as "content" arrives damaged. Every
+// version-content answer therefore carries "content_base64" as well, and a
+// runner that knows it sends "content_base64" too. "content" stays for runners
+// built before 2026-11-30, which do not update until the bridge serves a newer
+// build.
+type seedFileContent struct {
+	Content       string  `json:"content"`
+	ContentBase64 *string `json:"content_base64,omitempty"`
+}
+
+// bytes returns the exact bytes: decoded from content_base64 when the runner
+// sent it, and from the lossy content string only when it did not.
+func (c seedFileContent) bytes() ([]byte, error) {
+	if c.ContentBase64 == nil {
+		return []byte(c.Content), nil
+	}
+	decoded, err := base64.StdEncoding.DecodeString(*c.ContentBase64)
+	if err != nil {
+		return nil, fmt.Errorf("content_base64 is not standard base64: %w", err)
+	}
+	return decoded, nil
 }
 
 func (h *handler) postSeedObserve(w http.ResponseWriter, r *http.Request) {
@@ -474,8 +502,8 @@ func (h *handler) postSeedDrift(w http.ResponseWriter, r *http.Request) {
 		MachineID string `json:"machine_id"`
 		SkillID   int64  `json:"skill_id"`
 		Relpath   string `json:"relpath"`
-		Content   string `json:"content"`
-		Note      string `json:"note,omitempty"`
+		seedFileContent
+		Note string `json:"note,omitempty"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 		writeErr(w, 400, "invalid json")
@@ -485,7 +513,12 @@ func (h *handler) postSeedDrift(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 400, "machine_id, skill_id, relpath required")
 		return
 	}
-	v, err := h.s.AppendSeedVersion(body.SkillID, body.Relpath, []byte(body.Content), SeedSourceRunnerDrift, body.MachineID, body.Note)
+	content, err := body.bytes()
+	if err != nil {
+		writeErr(w, 400, err.Error())
+		return
+	}
+	v, err := h.s.AppendSeedVersion(body.SkillID, body.Relpath, content, SeedSourceRunnerDrift, body.MachineID, body.Note)
 	if err != nil {
 		if errors.Is(err, ErrReferencedRowNotFound) {
 			writeErr(w, 404, "skill not found")
