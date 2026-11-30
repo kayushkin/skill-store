@@ -164,6 +164,12 @@ func (h *handler) syncSource(w http.ResponseWriter, r *http.Request) {
 
 // ---- skills ----
 
+// maximumSkillListLimit is the largest page GET /skills answers. A larger limit
+// is a 400 naming this number, never a shorter page, so a caller that pages until
+// a short page cannot stop early. A request with no limit still reads every skill:
+// bundle-store and deploy.sh read the whole list that way.
+const maximumSkillListLimit = 1000
+
 func (h *handler) listSkills(w http.ResponseWriter, r *http.Request) {
 	f := ListSkillsFilter{
 		SourceName:    r.URL.Query().Get("source"),
@@ -181,11 +187,23 @@ func (h *handler) listSkills(w http.ResponseWriter, r *http.Request) {
 	}
 	if lim := r.URL.Query().Get("limit"); lim != "" {
 		n, err := strconv.Atoi(lim)
-		if err != nil {
-			writeErr(w, 400, "invalid limit")
+		if err != nil || n < 1 || n > maximumSkillListLimit {
+			writeErr(w, 400, fmt.Sprintf("limit must be a whole number between 1 and %d; leave it out to read every skill", maximumSkillListLimit))
 			return
 		}
 		f.Limit = n
+	}
+	if off := r.URL.Query().Get("offset"); off != "" {
+		n, err := strconv.Atoi(off)
+		if err != nil || n < 0 {
+			writeErr(w, 400, "offset must be a whole number, 0 or more")
+			return
+		}
+		if f.Limit == 0 {
+			writeErr(w, 400, "offset needs a limit")
+			return
+		}
+		f.Offset = n
 	}
 	skills, err := h.s.ListSkills(f)
 	if err != nil {

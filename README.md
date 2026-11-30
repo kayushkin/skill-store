@@ -58,7 +58,8 @@ GET    /sources/{id}
 DELETE /sources/{id}
 POST   /sources/{id}/sync           → {found, inserted, updated, pruned, commit}
 
-GET    /skills                      ?source=NAME  ?source_id=N  ?q=text  ?limit=N
+GET    /skills                      ?source=NAME  ?source_id=N  ?q=text  ?tag=T  ?installed=true
+                                     ?limit=N (1–1000)  ?offset=N (needs limit); no limit reads every skill
 GET    /skills/{id}
 DELETE /skills/{id}
 GET    /skills/{id}/files

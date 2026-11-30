@@ -401,7 +401,8 @@ type ListSkillsFilter struct {
 	Query         string // substring match on name/description
 	Tag           string // matches if the tags JSON array contains this string
 	InstalledOnly bool
-	Limit         int
+	Limit         int // 0 reads every matching skill
+	Offset        int // rows to skip; used only with a Limit
 }
 
 // ListSkillsFilter narrows listSkills — extended from top of file. If
@@ -430,10 +431,12 @@ func (s *Store) ListSkills(f ListSkillsFilter) ([]Skill, error) {
 	if f.InstalledOnly {
 		q += ` AND i.skill_id IS NOT NULL`
 	}
-	q += ` ORDER BY src.name, s.name`
+	// Pages need a total order. A source's skill names are unique today; s.id
+	// keeps the order total if two sources ever share a name.
+	q += ` ORDER BY src.name, s.name, s.id`
 	if f.Limit > 0 {
-		q += ` LIMIT ?`
-		args = append(args, f.Limit)
+		q += ` LIMIT ? OFFSET ?`
+		args = append(args, f.Limit, f.Offset)
 	}
 	rows, err := s.db.Query(q, args...)
 	if err != nil {
